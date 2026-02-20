@@ -69,7 +69,7 @@ const StatusPanel = ({ status, isLiveMode }) => {
             </div>
           )}
           <h3 className="text-lg font-semibold text-white">Canal</h3>
-          <p className="text-red-400 font-mono text-2xl font-bold">{walkieChannel}</p>
+          <p className="text-red-400 font-mono text-2xl font-bold">1</p>
         </div>
       </div>
     </div>

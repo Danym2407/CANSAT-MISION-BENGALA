@@ -48,13 +48,15 @@ const MapSection = ({ coordinates = [], initialCenter = null }) => {
       zoomControl: false,
     });
 
-    // Try a colorful basemap (Carto Voyager). If tiles fail (CORS/blocked), fall back to OSM tiles.
-    const primaryUrl = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-    const fallbackUrl = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+  // Use a modern, Google-like styled basemap (Stadia Alidade Smooth) as primary.
+  // This gives colored roads/parks/buildings similar to Google Maps without needing an API key.
+  // If this provider is blocked, we fall back to OSM tiles.
+  const primaryUrl = 'https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png';
+  const fallbackUrl = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 
     const primaryLayer = L.tileLayer(primaryUrl, {
       attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+        '© <a href="https://stadiamaps.com/">Stadia Maps</a>, © <a href="https://openmaptiles.org/">OpenMapTiles</a> & © <a href="https://www.openstreetmap.org/">OpenStreetMap</a> contributors',
       subdomains: 'abcd',
       maxZoom: 19,
       detectRetina: true,

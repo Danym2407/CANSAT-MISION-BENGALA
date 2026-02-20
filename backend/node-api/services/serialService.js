@@ -1,5 +1,6 @@
-const { SerialPort } = require('serialport');
-const { ReadlineParser } = require('@serialport/parser-readline');
+// Delay requiring serialport native bindings until we actually start reading
+let SerialPort;
+let ReadlineParser;
 let db, io;
 
 function init(database, socketio) {
@@ -82,6 +83,19 @@ async function startReading(flightName, portPath, baudRate) {
 
   try {
     // --- Serial Port Setup Step (open first, avoid creating a DB row if port missing) ---
+    // Require serialport lazily to avoid native binding issues when starting backend without hardware
+    try {
+      if (!SerialPort || !ReadlineParser) {
+        const sp = require('serialport');
+        // support both new and older shapes
+        SerialPort = sp.SerialPort || sp;
+        ReadlineParser = require('@serialport/parser-readline').ReadlineParser;
+      }
+    } catch (reqErr) {
+      console.error('Could not load serialport modules:', reqErr && reqErr.message ? reqErr.message : reqErr);
+      throw new Error('Módulo serialport no disponible en este entorno. Conecta el receptor o instala la dependencia opcional.');
+    }
+
     // Create port but don't auto-open to control timing
     let tempPort;
     try {
@@ -514,34 +528,44 @@ function buildEmptyTelemetry() {
  */
 function extractTelemetryFromMessage(msg) {
   if (!msg || typeof msg !== 'string') return null;
-  const m = msg;
+  // Normalize common prefix like 'TX:' and trim
+  const s = msg.replace(/^TX:\s*/i, '').trim();
 
-  // Roll/Pitch/Yaw: 0.0 / 0.0 / 0.0
-  const rpy = /Roll\/Pitch\/Yaw:\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)/i.exec(m);
+  // Roll/Pitch/Yaw: 0.0 / 0.0 / 0.0 [deg]
+  const rpy = /Roll\/?Pitch\/?Yaw:\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)\s*(?:deg)?/i.exec(s);
   if (rpy) {
     return { roll: parseFloat(rpy[1]) || 0.0, pitch: parseFloat(rpy[2]) || 0.0, yaw: parseFloat(rpy[3]) || 0.0 };
   }
 
-  // Accel (X/Y/Z): 0.00 / 0.00 / 0.00
-  const accel = /Accel[^:]*:\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)/i.exec(m);
+  // Accel (X/Y/Z): 0.08 / 1.03 / -0.10 G
+  const accel = /Accel[^:]*:\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)\s*(?:G)?/i.exec(s);
   if (accel) {
     return { accX: parseFloat(accel[1]) || 0.0, accY: parseFloat(accel[2]) || 0.0, accZ: parseFloat(accel[3]) || 0.0 };
   }
 
-  // Temp/Hum/Pres...: 0.0°C / 0.0% / 0.0 hPa
-  const bme = /Temp\/?Hum\/?Pres[^:]*:\s*([\-0-9\.]+)°?C?\s*\/\s*([\-0-9\.]+)%?\s*\/\s*([\-0-9\.]+)/i.exec(m);
+  // Temp/Hum/Pres/Alt/Alt2: 38.5°C / 50.8% / 947.6 hPa / -0.00 m / -1982.30 m
+  // Capture at least temp/hum/pres and optionally altitude fields
+  const bme = /Temp\/?Hum\/?Pres(?:\/Alt(?:2)?)?[^:]*:\s*([\-0-9\.]+)°?C?\s*\/\s*([\-0-9\.]+)%?\s*\/\s*([\-0-9\.]+)\s*(?:hPa)?(?:\s*\/\s*([\-0-9\.]+)\s*m)?(?:\s*\/\s*([\-0-9\.]+)\s*m)?/i.exec(s);
   if (bme) {
-    return { temp: parseFloat(bme[1]) || 0.0, hum: parseFloat(bme[2]) || 0.0, pres: parseFloat(bme[3]) || 0.0 };
+    const temp = parseFloat(bme[1]);
+    const hum = parseFloat(bme[2]);
+    const pres = parseFloat(bme[3]);
+    const alt = bme[4] ? parseFloat(bme[4]) : null;
+    const alt2 = bme[5] ? parseFloat(bme[5]) : null;
+    const out = { temp: Number.isFinite(temp) ? temp : 0.0, hum: Number.isFinite(hum) ? hum : 0.0, pres: Number.isFinite(pres) ? pres : 0.0 };
+    if (Number.isFinite(alt)) out.altitude = alt;
+    if (Number.isFinite(alt2)) out.altitude_calc2 = alt2;
+    return out;
   }
 
-  // GPS Lat/Lon/Alt: 0.000000 / 0.000000 / 0.00
-  const gps = /GPS Lat\/Lon\/Alt:\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)/i.exec(m);
+  // GPS Lat/Lon/Alt: 6.581156 / -75.823120 / 512.90 m
+  const gps = /GPS\s*Lat\/?Lon\/?Alt:\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)\s*\/\s*([\-0-9\.]+)\s*(?:m)?/i.exec(s);
   if (gps) {
     return { latitude: parseFloat(gps[1]) || 0.0, longitude: parseFloat(gps[2]) || 0.0, altitude: parseFloat(gps[3]) || 0.0 };
   }
 
   // SATS: 0
-  const sats = /SATS:\s*(\d+)/i.exec(m);
+  const sats = /SATS:\s*(\d+)/i.exec(s);
   if (sats) {
     return { satellites: parseInt(sats[1], 10) || 0 };
   }
@@ -743,6 +767,8 @@ function hasMeaningfulTelemetry(t) {
     if (currentFlightId) {
       const ts = Date.now();
         try {
+          // Debug: show exactly what was merged from the packet before inserting
+          try { console.debug('[Telemetry MERGED]', JSON.stringify(mergedTelemetry)); } catch (e) { console.debug('[Telemetry MERGED]', mergedTelemetry); }
           // Always insert merged telemetry rows, even if values are zeros.
           const res = await db('telemetry_data').insert({ flight_id: currentFlightId, timestamp: ts, ...mergedTelemetry });
           console.log('[DB] merged telemetry insert result:', res);

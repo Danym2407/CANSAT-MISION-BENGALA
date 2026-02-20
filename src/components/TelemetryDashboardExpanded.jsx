@@ -300,7 +300,7 @@ const TelemetryDashboardExpanded = () => {
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-400">Canal:</span>
-                <span className="text-purple-400">{cansat?.walkie_channel || 0}</span>
+                <span className="text-purple-400">1</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-400">Última Act.:</span>
